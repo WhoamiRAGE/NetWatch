@@ -1,53 +1,46 @@
-def is_randomized_mac(mac):
+def is_randomized_mac(mac: str | None) -> bool:
     if not mac or mac == "Unknown":
         return False
     try:
-        first_byte = int(mac.split(":")[0], 16)
+        first_byte = int(mac.replace("-", ":").strip().split(":")[0], 16)
         return bool(first_byte & 0x02)
     except Exception:
         return False
 
 
-def detect_device(vendor, hostname, ports):
-    hostname = hostname.lower()
-    vendor = vendor.lower()
+def detect_device(vendor: str | None, hostname: str | None, ports: list[int] | None, mac: str | None = None) -> str:
+    host = (hostname or "").lower().strip()
+    vend = (vendor or "").lower().strip()
+    open_ports = set(ports or [])
 
-    if hostname == "_gateway":
+    if host in ("_gateway", "router", "gateway", "openwrt", "fritz.box") or any(
+        k in host for k in ("router", "gateway", "mikrotik")
+    ):
         return "Router"
-
-    if is_randomized_mac(vendor):
-        # vendor parametresi burada MAC değil, ama port/hostname'e bakabiliriz
-        pass
-
-    if "apple" in vendor:
-        return "Apple Device"
-
-    if "xiaomi" in vendor:
+    if "apple" in vend or 62078 in open_ports:
+        return "iOS Device" if 62078 in open_ports and "apple" not in vend else "Apple Device"
+    if "xiaomi" in vend:
         return "Xiaomi Device"
-
-    if "samsung" in vendor:
+    if "samsung" in vend:
         return "Samsung Device"
-
-    if "intel" in vendor:
-        return "PC / Laptop"
-
-    if "huawei" in vendor:
+    if "huawei" in vend:
         return "Huawei Device"
-
-    if "randomized" in vendor:
-        if 62078 in ports:
-            return "iOS Device"
-        if 5353 in ports:
-            return "Mobile Device"
-        return "Mobile Device (Random MAC)"
-
-    if 445 in ports:
-        return "Windows PC"
-
-    if 22 in ports:
-        return "Linux Device"
-
-    if 80 in ports or 443 in ports:
+    if "intel" in vend:
+        return "PC / Laptop"
+    if "raspberry" in vend:
+        return "Raspberry Pi"
+    if any(k in vend for k in ("tp-link", "asus", "netgear", "cisco", "ubiquiti", "d-link", "zyxel")):
         return "Network Device"
-
+    if "randomized" in vend or is_randomized_mac(mac):
+        return "Mobile Device" if 5353 in open_ports else "Mobile Device (Random MAC)"
+    if 445 in open_ports:
+        return "Windows PC"
+    if 22 in open_ports:
+        return "Linux Device"
+    if open_ports & {9100, 631, 515}:
+        return "Printer"
+    if open_ports & {8008, 8009}:
+        return "Cast / Smart TV"
+    if open_ports & {80, 443, 8080}:
+        return "Network Device"
     return "Unknown"
