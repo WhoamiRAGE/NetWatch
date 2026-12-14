@@ -147,7 +147,7 @@ def cmd_trace(console: Console, target: str, max_hops: int = 30, as_json: bool =
 
     for hop in hops:
         style = "red" if hop["ip"] == "*" else "yellow"
-        table.add_row(str(hop["hop"]), hop["ip"], hop["hostname"], f"[{style}]{hop[\"rtt\"]}[/{style}]")
+        table.add_row(str(hop["hop"]), hop["ip"], hop["hostname"], f"[{style}]{hop['rtt']}[/{style}]")
 
     console.print(table)
     if error:
@@ -164,7 +164,7 @@ def cmd_bw(console: Console, iface: str | None = None, interval: float = 1.0, as
         return
 
     if iface and iface not in interfaces:
-        msg = f"Interface \"{iface}\" not found. Available: {\", \".join(interfaces)}"
+        msg = f"Interface '{iface}' not found. Available: {', '.join(interfaces)}"
         if as_json:
             _emit_json({"error": msg, "available": interfaces})
         else:
@@ -237,7 +237,7 @@ def cmd_snmp(console: Console, host: str, community: str = "public", port: int =
         iface_table.add_column("Speed", no_wrap=True)
         for item in interfaces:
             st_style = "green" if item["status"] == "up" else "red"
-            iface_table.add_row(item["index"], item["name"], f"[{st_style}]{item[\"status\"]}[/{st_style}]", item["speed"])
+            iface_table.add_row(item["index"], item["name"], f"[{st_style}]{item['status']}[/{st_style}]", item["speed"])
         console.print(iface_table)
     else:
         console.print("\n[yellow]No interface data available.[/yellow]")
