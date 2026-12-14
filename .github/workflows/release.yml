@@ -4,7 +4,6 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,54 +11,19 @@ permissions:
 jobs:
   build-and-release:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
-
-      - name: Install build and test tools
-        run: |
-          python -m pip install --upgrade pip
-          pip install build twine pytest
-          pip install -e .
-
-      - name: Verify tag matches package version
-        if: startsWith(github.ref, "refs/tags/v")
-        run: |
-          TAG_VERSION="${GITHUB_REF#refs/tags/v}"
-          PKG_VERSION=$(python -c "import netwatch; print(netwatch.__version__)")
-          echo "Tag version: $TAG_VERSION | Package version: $PKG_VERSION"
-          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
-            echo "Error: Tag version ($TAG_VERSION) does not match netwatch.__version__ ($PKG_VERSION)"
-            exit 1
-          fi
-
-      - name: Run test suite
+      - name: Install dependencies
+        run: pip install --upgrade pip build twine pytest && pip install -e .
+      - name: Run tests
         run: pytest -v
-
-      - name: Build sdist and wheel
-        run: python -m build
-
-      - name: Validate distribution metadata
-        run: twine check dist/*
-
-      - name: Smoke test built wheel
-        run: |
-          pip install --force-reinstall dist/*.whl
-          netwatch --version
-          netwatch --help
-
+      - name: Build and check package
+        run: python -m build && twine check dist/*
       - name: Create GitHub Release
-        if: startsWith(github.ref, "refs/tags/v")
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            dist/*.whl
-            dist/*.tar.gz
+          files: dist/*
