@@ -10,31 +10,29 @@ from netwatch.wifi import get_wifi_info
 from netwatch.graph import ping_history, update_ping, render_graph
 
 
-def format_speed(speed):
+def format_speed(speed: float) -> str:
     if speed > 1024 * 1024:
         return f"{speed / (1024 * 1024):.2f} MB/s"
-
     if speed > 1024:
         return f"{speed / 1024:.2f} KB/s"
-
     return f"{speed:.0f} B/s"
 
 
-def make_table():
+def make_table(host: str = "1.1.1.1") -> Table:
     download, upload = get_network_speed()
     wifi = get_wifi_info()
-    ping = get_ping()
+    ping = get_ping(host)
     update_ping(ping if ping != "Timeout" else 0)
 
     table = Table(
-        title="NetWatch",
+        title=f"NetWatch ({host})",
         show_header=True,
         header_style="bold cyan",
         border_style="bright_black",
         title_style="bold white",
     )
 
-    table.add_column("Metric", style="dim", width=14)
+    table.add_column("Metric", style="dim", width=14, no_wrap=True)
     table.add_column("Value", style="bold green")
 
     ping_display = f"{ping} ms" if ping != "Timeout" else "[red]Timeout[/red]"
@@ -56,11 +54,12 @@ def make_table():
     return table
 
 
-def run():
+def run(host: str = "1.1.1.1", interval: float = 1.0) -> None:
+    step = max(0.2, float(interval))
     try:
-        with Live(make_table(), refresh_per_second=2) as live:
+        with Live(make_table(host), refresh_per_second=max(1, int(round(1 / step)))) as live:
             while True:
-                live.update(make_table())
-                sleep(1)
+                sleep(step)
+                live.update(make_table(host))
     except KeyboardInterrupt:
         pass

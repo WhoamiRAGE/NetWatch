@@ -1,176 +1,191 @@
-import os
-import sys
-from collections import deque
+import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from importlib.metadata import PackageNotFoundError, version
-from netwatch import __version__
-from time import sleep
+import json
+import os
+import sys
 
 from rich.console import Console
 from rich.live import Live
 from rich.table import Table
 
+from netwatch import __version__
+from netwatch.bandwidth import format_bytes, format_speed, get_interfaces, measure_bandwidth
 from netwatch.dashboard import run
-from netwatch.scan import scan_network, resolve_host, get_mac
-from netwatch.vendor import get_vendor
-from netwatch.ports import scan_ports
 from netwatch.device import detect_device
+from netwatch.network import get_network_speed
+from netwatch.ping import get_ping
+from netwatch.ports import scan_ports
+from netwatch.scan import get_mac, resolve_host, scan_network
+from netwatch.vendor import get_vendor
 from netwatch.wifi import get_wifi_info
-from netwatch.bandwidth import get_interfaces, measure_bandwidth, format_speed, format_bytes
 
 
-def enrich_host(host):
+def _get_version() -> str:
+    try:
+        return version("netwatch-cli")
+    except PackageNotFoundError:
+        return __version__
+
+
+def _emit_json(payload) -> None:
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+
+
+def enrich_host(host: str) -> dict:
     mac = get_mac(host)
     vendor = get_vendor(mac)
     hostname = resolve_host(host)
     ports_str = scan_ports(host)
     open_ports = [int(p) for p in ports_str.split(", ") if p.strip().isdigit()]
-    device = detect_device(vendor, hostname, open_ports)
-    return (host, vendor, mac, device, hostname, ports_str)
+    device = detect_device(vendor, hostname, open_ports, mac=mac)
+    return {
+        "ip": host,
+        "vendor": vendor,
+        "mac": mac,
+        "device": device,
+        "hostname": hostname,
+        "ports": ports_str,
+        "open_ports": open_ports,
+    }
 
 
-def cmd_scan(console, network=None):
-    if os.geteuid() != 0:
+def cmd_scan(console: Console, network: str | None = None, as_json: bool = False) -> None:
+    if not as_json and os.geteuid() != 0:
         console.print("[yellow]Warning: Running without root. MAC addresses may not be visible.[/yellow]\n")
-
-    console.print("[dim]Scanning network...[/dim]")
+    if not as_json:
+        console.print("[dim]Scanning network...[/dim]")
 
     try:
         hosts = scan_network(network)
     except Exception as e:
-        console.print(f"[red]Scan failed: {e}[/red]")
+        if as_json:
+            _emit_json({"error": str(e), "hosts": []})
+        else:
+            console.print(f"[red]Scan failed: {e}[/red]")
         return
 
     if not hosts:
-        console.print("[red]No active hosts found.[/red]")
+        if as_json:
+            _emit_json({"hosts": []})
+        else:
+            console.print("[red]No active hosts found.[/red]")
         return
-
-    console.print(f"[green]Found {len(hosts)} active hosts[/green]\n")
-
-    table = Table(
-        title="Network Scan",
-        header_style="bold cyan",
-        border_style="bright_black",
-        title_style="bold white",
-    )
-    table.add_column("IP Address", style="bold")
-    table.add_column("Vendor", style="green")
-    table.add_column("MAC Address", style="dim")
-    table.add_column("Device Type")
-    table.add_column("Hostname", style="dim")
-    table.add_column("Open Ports", style="yellow")
 
     with ThreadPoolExecutor(max_workers=32) as executor:
         futures = {executor.submit(enrich_host, h): h for h in hosts}
-        results = []
-        for future in as_completed(futures):
-            try:
-                results.append(future.result())
-            except Exception:
-                pass
+        results = [f.result() for f in as_completed(futures)]
 
-    results.sort(key=lambda x: list(map(int, x[0].split("."))))
+    results.sort(key=lambda x: [int(p) for p in x["ip"].split(".")])
 
-    for row in results:
-        table.add_row(*row)
+    if as_json:
+        _emit_json({"count": len(results), "hosts": results})
+        return
+
+    console.print(f"[green]Found {len(results)} active hosts[/green]\n")
+    table = Table(title="Network Scan", header_style="bold cyan", border_style="bright_black", title_style="bold white")
+    table.add_column("IP Address", style="bold", no_wrap=True)
+    table.add_column("Vendor", style="green", no_wrap=True)
+    table.add_column("MAC Address", style="dim", no_wrap=True)
+    table.add_column("Device Type", no_wrap=True)
+    table.add_column("Hostname", style="dim", overflow="ellipsis", max_width=24)
+    table.add_column("Open Ports", style="yellow", no_wrap=True)
+
+    for item in results:
+        table.add_row(item["ip"], item["vendor"], item["mac"], item["device"], item["hostname"], item["ports"])
 
     console.print(table)
 
 
-def cmd_wifi(console):
+def cmd_wifi(console: Console, as_json: bool = False) -> None:
     try:
         wifi = get_wifi_info()
     except Exception as e:
-        console.print(f"[red]Failed to get wifi info: {e}[/red]")
+        if as_json:
+            _emit_json({"error": str(e)})
+        else:
+            console.print(f"[red]Failed to get wifi info: {e}[/red]")
+        return
+
+    if as_json:
+        _emit_json(wifi or {"error": "No wireless interface found"})
         return
 
     if not wifi:
         console.print("[red]No wireless interface found.[/red]")
         return
 
-    table = Table(
-        title="Wifi Info",
-        header_style="bold cyan",
-        border_style="bright_black",
-        title_style="bold white",
-    )
-    table.add_column("Property", style="dim", width=14)
+    table = Table(title="Wifi Info", header_style="bold cyan", border_style="bright_black", title_style="bold white")
+    table.add_column("Property", style="dim", width=14, no_wrap=True)
     table.add_column("Value", style="bold green")
-
-    table.add_row("Interface", wifi.get("interface", "Unknown"))
-    table.add_row("SSID", wifi.get("ssid", "Unknown"))
-    table.add_row("Signal", wifi.get("signal", "Unknown"))
-    table.add_row("RX Rate", wifi.get("rx_rate", "Unknown"))
-    table.add_row("TX Rate", wifi.get("tx_rate", "Unknown"))
-
+    for label, key in [("Interface", "interface"), ("SSID", "ssid"), ("Signal", "signal"), ("RX Rate", "rx_rate"), ("TX Rate", "tx_rate")]:
+        table.add_row(label, wifi.get(key, "Unknown"))
     console.print(table)
 
 
-def cmd_trace(console, target):
+def cmd_trace(console: Console, target: str, max_hops: int = 30, as_json: bool = False) -> None:
     from netwatch.trace import traceroute
 
-    console.print(f"[dim]Tracing route to {target}...[/dim]\n")
+    if not as_json:
+        console.print(f"[dim]Tracing route to {target}...[/dim]\n")
 
-    hops, error = traceroute(target)
+    hops, error = traceroute(target, max_hops=max_hops)
+
+    if as_json:
+        _emit_json({"target": target, "hops": hops or [], "error": error})
+        return
 
     if hops is None:
         console.print(f"[red]{error}[/red]")
         return
 
-    table = Table(
-        title=f"Traceroute — {target}",
-        header_style="bold cyan",
-        border_style="bright_black",
-        title_style="bold white",
-    )
-    table.add_column("Hop", style="dim", width=5)
-    table.add_column("IP Address", style="bold")
+    table = Table(title=f"Traceroute — {target}", header_style="bold cyan", border_style="bright_black", title_style="bold white")
+    table.add_column("Hop", style="dim", width=5, no_wrap=True)
+    table.add_column("IP Address", style="bold", no_wrap=True)
     table.add_column("Hostname", style="dim")
-    table.add_column("RTT", style="yellow")
+    table.add_column("RTT", style="yellow", no_wrap=True)
 
     for hop in hops:
-        rtt_style = "red" if hop["ip"] == "*" else "yellow"
-        table.add_row(
-            str(hop["hop"]),
-            hop["ip"],
-            hop["hostname"],
-            f"[{rtt_style}]{hop['rtt']}[/{rtt_style}]",
-        )
+        style = "red" if hop["ip"] == "*" else "yellow"
+        table.add_row(str(hop["hop"]), hop["ip"], hop["hostname"], f"[{style}]{hop[\"rtt\"]}[/{style}]")
 
     console.print(table)
-
     if error:
         console.print(f"[yellow]{error}[/yellow]")
 
 
-def cmd_bw(console, iface=None):
+def cmd_bw(console: Console, iface: str | None = None, interval: float = 1.0, as_json: bool = False) -> None:
     interfaces = get_interfaces()
-
     if not interfaces:
-        console.print("[red]No active interfaces found.[/red]")
+        if as_json:
+            _emit_json({"error": "No active interfaces found"})
+        else:
+            console.print("[red]No active interfaces found.[/red]")
         return
 
     if iface and iface not in interfaces:
-        console.print(f"[red]Interface '{iface}' not found. Available: {', '.join(interfaces)}[/red]")
+        msg = f"Interface \"{iface}\" not found. Available: {\", \".join(interfaces)}"
+        if as_json:
+            _emit_json({"error": msg, "available": interfaces})
+        else:
+            console.print(f"[red]{msg}[/red]")
         return
 
-    if not iface:
-        iface = interfaces[0]
+    target_iface = iface or interfaces[0]
+    step = max(0.2, float(interval))
 
-    def make_bw_table():
-        stats = measure_bandwidth(iface, interval=1.0)
+    if as_json:
+        stats = measure_bandwidth(target_iface, interval=step)
+        _emit_json({"interface": target_iface, "stats": stats})
+        return
+
+    def make_bw_table() -> Table:
+        stats = measure_bandwidth(target_iface, interval=step)
         if not stats:
             return Table(title="No data")
-
-        table = Table(
-            title=f"Bandwidth Monitor — {iface}",
-            header_style="bold cyan",
-            border_style="bright_black",
-            title_style="bold white",
-        )
-        table.add_column("Metric", style="dim", width=16)
+        table = Table(title=f"Bandwidth Monitor — {target_iface}", header_style="bold cyan", border_style="bright_black", title_style="bold white")
+        table.add_column("Metric", style="dim", width=16, no_wrap=True)
         table.add_column("Value", style="bold green")
-
         table.add_row("RX Speed", format_speed(stats["rx"]))
         table.add_row("TX Speed", format_speed(stats["tx"]))
         table.add_row("RX Packets/s", str(stats["rx_pkts"]))
@@ -180,151 +195,125 @@ def cmd_bw(console, iface=None):
         table.add_row("", "")
         table.add_row("Total RX", format_bytes(stats["rx_total"]))
         table.add_row("Total TX", format_bytes(stats["tx_total"]))
-
         if len(interfaces) > 1:
             table.add_row("", "")
             table.add_row("Interfaces", ", ".join(interfaces))
-
         return table
 
     try:
-        with Live(make_bw_table(), refresh_per_second=1) as live:
+        with Live(make_bw_table(), refresh_per_second=max(1, int(round(1 / step)))) as live:
             while True:
                 live.update(make_bw_table())
     except KeyboardInterrupt:
         pass
 
 
-def cmd_snmp(console, host, community="public"):
-    from netwatch.snmp import snmp_get, snmp_get_interfaces, COMMON_OIDS
+def cmd_snmp(console: Console, host: str, community: str = "public", port: int = 161, as_json: bool = False) -> None:
+    from netwatch.snmp import COMMON_OIDS, snmp_get, snmp_get_interfaces
 
-    console.print(f"[dim]Querying {host} via SNMP...[/dim]\n")
+    if not as_json:
+        console.print(f"[dim]Querying {host} via SNMP...[/dim]\n")
 
-    info = snmp_get(host, COMMON_OIDS, community)
+    info = snmp_get(host, COMMON_OIDS, community=community, port=port)
+    interfaces = snmp_get_interfaces(host, community=community, port=port)
 
-    table = Table(
-        title=f"SNMP Info — {host}",
-        header_style="bold cyan",
-        border_style="bright_black",
-        title_style="bold white",
-    )
-    table.add_column("Property", style="dim", width=20)
+    if as_json:
+        _emit_json({"host": host, "community": community, "system": info, "interfaces": interfaces})
+        return
+
+    table = Table(title=f"SNMP Info — {host}", header_style="bold cyan", border_style="bright_black", title_style="bold white")
+    table.add_column("Property", style="dim", width=20, no_wrap=True)
     table.add_column("Value", style="bold green")
-
     for k, v in info.items():
         table.add_row(k, v)
-
     console.print(table)
 
-    console.print("\n[dim]Fetching interface table...[/dim]\n")
-    interfaces = snmp_get_interfaces(host, community)
-
     if interfaces:
-        iface_table = Table(
-            title="Interfaces",
-            header_style="bold cyan",
-            border_style="bright_black",
-            title_style="bold white",
-        )
-        iface_table.add_column("Index", style="dim", width=6)
-        iface_table.add_column("Name", style="bold")
-        iface_table.add_column("Status", style="green")
-        iface_table.add_column("Speed")
-
-        for iface in interfaces:
-            status_style = "green" if iface["status"] == "up" else "red"
-            iface_table.add_row(
-                iface["index"],
-                iface["name"],
-                f"[{status_style}]{iface['status']}[/{status_style}]",
-                iface["speed"],
-            )
-
+        console.print()
+        iface_table = Table(title="Interfaces", header_style="bold cyan", border_style="bright_black", title_style="bold white")
+        iface_table.add_column("Index", style="dim", width=6, no_wrap=True)
+        iface_table.add_column("Name", style="bold", no_wrap=True)
+        iface_table.add_column("Status", no_wrap=True)
+        iface_table.add_column("Speed", no_wrap=True)
+        for item in interfaces:
+            st_style = "green" if item["status"] == "up" else "red"
+            iface_table.add_row(item["index"], item["name"], f"[{st_style}]{item[\"status\"]}[/{st_style}]", item["speed"])
         console.print(iface_table)
     else:
-        console.print("[yellow]No interface data available.[/yellow]")
+        console.print("\n[yellow]No interface data available.[/yellow]")
 
 
-def print_help(console):
-    console.print("""
-[bold white]NetWatch[/bold white] — Linux Network Monitoring Tool
-
-[bold cyan]Usage:[/bold cyan]
-  netwatch                             Live dashboard (ping, speed, wifi)
-  netwatch scan                        Scan local network for active hosts
-  netwatch scan --range <CIDR>         Scan a specific network range
-  netwatch wifi                        Show wifi interface info
-  netwatch trace <host>                Traceroute to a host
-  netwatch bw                          Bandwidth monitor (default interface)
-  netwatch bw <interface>              Bandwidth monitor for specific interface
-  netwatch snmp <host> [community]     Query device via SNMP
-  netwatch --version                   Show version
-  netwatch --help                      Show this help message
-""")
+def cmd_snapshot_json(host: str) -> None:
+    dl, ul = get_network_speed()
+    ping_val = get_ping(host)
+    _emit_json({
+        "host": host,
+        "ping_ms": None if ping_val == "Timeout" else ping_val,
+        "status": "timeout" if ping_val == "Timeout" else "online",
+        "download_bps": round(dl, 2),
+        "upload_bps": round(ul, 2),
+        "wifi": get_wifi_info(),
+    })
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="netwatch", description="NetWatch — Linux Network Monitoring Tool")
+    parser.add_argument("-v", "--version", action="version", version=f"NetWatch {_get_version()}")
+    parser.add_argument("--host", default="1.1.1.1", help="Target host for live ping monitor (default: 1.1.1.1)")
+    parser.add_argument("-i", "--interval", type=float, default=1.0, help="Refresh interval in seconds (default: 1.0)")
+    parser.add_argument("--json", dest="json_global", action="store_true", help="Output result as JSON")
+
+    sub = parser.add_subparsers(dest="command")
+
+    p_scan = sub.add_parser("scan", help="Scan local or specified CIDR network")
+    p_scan.add_argument("--range", "-r", dest="network", default=None, help="Target CIDR range (e.g. 192.168.1.0/24)")
+    p_scan.add_argument("--json", dest="json_sub", action="store_true", help="Output scan results as JSON")
+
+    p_wifi = sub.add_parser("wifi", help="Show wireless interface details")
+    p_wifi.add_argument("--json", dest="json_sub", action="store_true", help="Output Wi-Fi info as JSON")
+
+    p_trace = sub.add_parser("trace", help="Trace packet route to a target host")
+    p_trace.add_argument("target", help="Target hostname or IP address")
+    p_trace.add_argument("-m", "--max-hops", type=int, default=30, help="Maximum hop count (default: 30)")
+    p_trace.add_argument("--json", dest="json_sub", action="store_true", help="Output traceroute hops as JSON")
+
+    p_bw = sub.add_parser("bw", help="Monitor live bandwidth on an interface")
+    p_bw.add_argument("interface", nargs="?", default=None, help="Network interface name")
+    p_bw.add_argument("-i", "--interval", type=float, default=1.0, help="Measurement interval in seconds")
+    p_bw.add_argument("--json", dest="json_sub", action="store_true", help="Output single sample as JSON")
+
+    p_snmp = sub.add_parser("snmp", help="Query device info and interfaces via SNMPv2c")
+    p_snmp.add_argument("host", help="Target SNMP host or IP")
+    p_snmp.add_argument("community", nargs="?", default="public", help="SNMP community string (default: public)")
+    p_snmp.add_argument("-p", "--port", type=int, default=161, help="SNMP UDP port (default: 161)")
+    p_snmp.add_argument("--json", dest="json_sub", action="store_true", help="Output SNMP results as JSON")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
     console = Console()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    as_json = bool(getattr(args, "json_global", False) or getattr(args, "json_sub", False))
 
-    if "--version" in sys.argv or "-v" in sys.argv:
+    if args.command == "scan":
+        cmd_scan(console, network=args.network, as_json=as_json)
+    elif args.command == "wifi":
+        cmd_wifi(console, as_json=as_json)
+    elif args.command == "trace":
+        cmd_trace(console, target=args.target, max_hops=args.max_hops, as_json=as_json)
+    elif args.command == "bw":
+        cmd_bw(console, iface=args.interface, interval=args.interval, as_json=as_json)
+    elif args.command == "snmp":
+        cmd_snmp(console, host=args.host, community=args.community, port=args.port, as_json=as_json)
+    elif as_json:
+        cmd_snapshot_json(host=args.host)
+    else:
         try:
-            pkg_version = version("netwatch-cli")
-        except PackageNotFoundError:
-            pkg_version = __version__
-        print(f"NetWatch {pkg_version}")
-        return
-
-    if "--help" in sys.argv or "-h" in sys.argv:
-        print_help(console)
-        return
-
-    if len(sys.argv) > 1:
-        cmd = sys.argv[1]
-
-        if cmd == "scan":
-            network = None
-            if "--range" in sys.argv:
-                idx = sys.argv.index("--range")
-                if idx + 1 < len(sys.argv):
-                    network = sys.argv[idx + 1]
-                else:
-                    console.print("[red]--range requires a value, e.g. --range 192.168.1.0/24[/red]")
-                    return
-            cmd_scan(console, network)
-            return
-
-        if cmd == "wifi":
-            cmd_wifi(console)
-            return
-
-        if cmd == "trace":
-            if len(sys.argv) < 3:
-                console.print("[red]Usage: netwatch trace <host/ip>[/red]")
-                return
-            cmd_trace(console, sys.argv[2])
-            return
-
-        if cmd == "bw":
-            iface = sys.argv[2] if len(sys.argv) > 2 else None
-            cmd_bw(console, iface)
-            return
-
-        if cmd == "snmp":
-            if len(sys.argv) < 3:
-                console.print("[red]Usage: netwatch snmp <host> [community][/red]")
-                return
-            community = sys.argv[3] if len(sys.argv) > 3 else "public"
-            cmd_snmp(console, sys.argv[2], community)
-            return
-
-        console.print(f"[red]Unknown command: {cmd}[/red]")
-        print_help(console)
-        return
-
-    try:
-        run()
-    except Exception as e:
-        console.print(f"[red]Dashboard error: {e}[/red]")
+            run(host=args.host, interval=args.interval)
+        except Exception as e:
+            console.print(f"[red]Dashboard error: {e}[/red]")
 
 
 if __name__ == "__main__":
