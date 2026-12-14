@@ -25,3 +25,8 @@ netwatch = "netwatch.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["netwatch*"]
+
+[project.urls]
+Homepage = "https://github.com/WhoamiRAGE/NetWatch"
+Repository = "https://github.com/WhoamiRAGE/NetWatch"
+Issues = "https://github.com/WhoamiRAGE/NetWatch/issues"
