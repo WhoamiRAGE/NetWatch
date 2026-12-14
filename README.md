@@ -1,83 +1,29 @@
 # NetWatch
 
-[![PyPI version](https://img.shields.io/pypi/v/netwatch-cli.svg)](https://pypi.org/project/netwatch-cli/)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![CI](https://github.com/WhoamiRAGE/NetWatch/actions/workflows/ci.yml/badge.svg)](https://github.com/WhoamiRAGE/NetWatch/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/WhoamiRAGE/NetWatch)](https://github.com/WhoamiRAGE/NetWatch/releases)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
 
-A lightweight, real-time network monitoring tool for the Linux terminal — ping, bandwidth, wifi, scanning, traceroute, and SNMP queries, all in one CLI.
+**NetWatch** is a terminal-based network diagnostics and real-time telemetry CLI for Linux. It combines a multi-panel Rich TUI dashboard with scriptable subcommands for subnet discovery, device fingerprinting, port scanning, route tracing, and SNMP inspection.
 
-<img width="708" height="504" alt="image" src="https://github.com/user-attachments/assets/ee6cf6ed-56e3-4da1-a064-154cba90df9c" />
-
-
-## Why NetWatch
-
-Most network diagnostics on Linux mean reaching for half a dozen separate tools — `ping`, `iftop`, `traceroute`, `iwconfig`, `snmpwalk` — each with its own output format. NetWatch wraps the common ones into a single, fast CLI with a clean terminal UI, so day-to-day network troubleshooting stays in one place.
-
-## Features
-
-- **Live dashboard** — ping, speed, and wifi info in one view
-- **Network scanning** — discover active hosts on your LAN, with optional CIDR range
-- **Bandwidth monitor** — real-time RX/TX speed, packet rate, errors, and totals, per interface or default
-- **Traceroute** — hop-by-hop path to any host
-- **SNMP queries** — pull device info without a separate SNMP client
-- **Wifi info** — interface details at a glance
-- Built on [Rich](https://github.com/Textualize/rich) for a fast, clean terminal UI
+## Key Features
+- **Multi-Panel Live TUI:** Real-time ICMP latency, jitter, packet loss, non-blocking RX/TX throughput, interface/wireless link metrics, color-coded sub-block latency graph, ITU-T MOS score, P50/P95/P99 percentiles, and distribution bars.
+- **Subnet & Device Discovery (scan):** Active host discovery, MAC vendor lookup via manuf, OS/device detection, and open port checks.
+- **Diagnostics (trace, ports, snmp, ping, wifi):** Hop-by-hop route tracing, TCP port scanning, SNMP OID queries, and wireless link inspection.
+- **Automation Ready (--json):** Structured JSON output across subcommands.
 
 ## Installation
-
-### Quick install (from source)
-
-```bash
-git clone git@github.com:WhoamiRAGE/NetWatch.git
-cd NetWatch
-./install.sh
-```
-
-This creates a virtual environment, installs NetWatch into it, installs a `netwatch` launcher to `~/.local/bin`, and wires that directory into your shell's `PATH` — bash, zsh, and fish are all handled automatically. Open a new terminal afterward and run `netwatch`.
-
-### From PyPI
-
-```bash
-pip install netwatch-cli
-```
-
-### Manual (from source)
-
-```bash
-git clone git@github.com:WhoamiRAGE/NetWatch.git
-cd NetWatch
-
-python -m venv .venv
-source .venv/bin/activate
-
-pip install -e .
-```
+1. git clone https://github.com/WhoamiRAGE/NetWatch.git && cd NetWatch
+2. python3 -m venv .venv && source .venv/bin/activate
+3. pip install -e .
 
 ## Usage
+- Live TUI dashboard: netwatch --host 1.1.1.1 --interval 0.5
+- Subnet scan (JSON): netwatch scan --json
+- Route trace: netwatch trace --host cloudflare.com
+- Port scan: netwatch ports --host 192.168.1.1
+- SNMP query: netwatch snmp --host 192.168.1.1
 
-```
-netwatch                       Live dashboard (ping, speed, wifi)
-netwatch scan                  Scan local network for active hosts
-netwatch scan --range <CIDR>   Scan a specific network range
-netwatch wifi                  Show wifi interface info
-netwatch trace <host>          Traceroute to a host
-netwatch bw                    Bandwidth monitor (default interface)
-netwatch bw <interface>        Bandwidth monitor for a specific interface
-netwatch snmp <host>           Query a device via SNMP
-netwatch --version             Show version
-netwatch --help                Show this help message
-```
-
-## Requirements
-
-- Linux
-- Python 3.10+
-- Network access
-
-## Contributing
-
-Issues and pull requests are welcome — see [Issues](https://github.com/WhoamiRAGE/NetWatch/issues).
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+## Testing & CI
+Run pytest -v to execute the full test suite. GitHub Actions automatically verifies Python 3.11-3.13 on push/PR and publishes wheel/sdist releases on v* tags.
