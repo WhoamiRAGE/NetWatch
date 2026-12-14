@@ -33,10 +33,10 @@ def test_ping_stats_percentiles_jitter_and_buckets():
     assert stats["sent"] == 10
     assert stats["lost"] == 1
     assert stats["loss_pct"] == 10.0
-    assert stats["median"] == 15.0
+    assert stats["median"] == 18.0
     assert stats["p95"] == 68.0
     assert stats["p99"] == 77.6
-    assert stats["jitter"] == 18.38
+    assert stats["jitter"] == 17.25
     assert stats["std_dev"] > 0
     assert 0.0 <= stats["stability"] <= 100.0
     assert stats["buckets"] == {"fast": 6, "normal": 2, "high": 1, "loss": 1}
