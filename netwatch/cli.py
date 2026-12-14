@@ -2,7 +2,8 @@ import os
 import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
+from netwatch import __version__
 from time import sleep
 
 from rich.console import Console
@@ -265,8 +266,12 @@ def print_help(console):
 def main():
     console = Console()
 
-    if "--version" in sys.argv:
-        print(f"NetWatch {version('netwatch')}")
+    if "--version" in sys.argv or "-v" in sys.argv:
+        try:
+            pkg_version = version("netwatch-cli")
+        except PackageNotFoundError:
+            pkg_version = __version__
+        print(f"NetWatch {pkg_version}")
         return
 
     if "--help" in sys.argv or "-h" in sys.argv:
