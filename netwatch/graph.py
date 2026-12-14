@@ -1,62 +1,94 @@
 from collections import deque
 
-MAX_POINTS = 40
+_BLOCKS = " ▁▂▃▄▅▆▇█"
+ping_history: deque[float | None] = deque(maxlen=48)
 
-ping_history = deque([0.0] * MAX_POINTS, maxlen=MAX_POINTS)
 
-
-def update_ping(value):
+def update_ping(value: float | int | str | None) -> None:
+    if value is None or value == "Timeout":
+        ping_history.append(None)
+        return
     try:
-        ping_history.append(float(value))
-    except Exception:
-        ping_history.append(0.0)
+        num = float(value)
+        ping_history.append(num if num > 0 else None)
+    except (TypeError, ValueError):
+        ping_history.append(None)
 
 
-def render_graph(history, width=40, height=6, label="ms"):
-    values = list(history)
-    non_zero = [v for v in values if v > 0]
+def get_ping_stats(history=None) -> dict:
+    samples = list(ping_history if history is None else history)
+    sent = len(samples)
+    valid = [x for x in samples if x is not None and x > 0]
+    lost = sent - len(valid)
+    loss_pct = round((lost / sent) * 100, 1) if sent > 0 else 0.0
 
-    if not non_zero:
-        return "No data yet..."
+    if not valid:
+        return {"cur": None, "avg": None, "min": None, "max": None, "jitter": 0.0, "loss_pct": loss_pct, "sent": sent, "lost": lost}
 
-    max_val = max(non_zero)
-    min_val = min(non_zero)
-    cur_val = values[-1]
+    diffs = [abs(valid[i] - valid[i - 1]) for i in range(1, len(valid))]
+    jitter = round(sum(diffs) / len(diffs), 2) if diffs else 0.0
 
-    # Dinamik aralık — dar aralıkta da dalgalanma görünsün
-    padding = (max_val - min_val) * 0.2 if max_val != min_val else max_val * 0.1
-    range_min = max(0, min_val - padding)
-    range_max = max_val + padding
-    span = range_max - range_min or 1
+    return {
+        "cur": round(valid[-1], 2),
+        "avg": round(sum(valid) / len(valid), 2),
+        "min": round(min(valid), 2),
+        "max": round(max(valid), 2),
+        "jitter": jitter,
+        "loss_pct": loss_pct,
+        "sent": sent,
+        "lost": lost,
+    }
 
-    lines = []
-    for row in range(height, 0, -1):
-        threshold = range_min + span * row / height
-        half = span / height / 2
-        line = ""
-        for v in values:
-            if v == 0:
-                line += " "
-            elif v >= threshold:
-                line += "█"
-            elif v >= threshold - half:
-                line += "▄"
-            else:
-                line += " "
 
-        axis_val = range_min + span * row / height
-        if row == height:
-            lines.append(f"│{line}│ {axis_val:.1f}")
-        elif row == height // 2:
-            lines.append(f"│{line}│ {axis_val:.1f}")
-        elif row == 1:
-            lines.append(f"│{line}│ {axis_val:.1f}")
+def render_graph(history=None, width: int = 48, height: int = 6) -> str:
+    samples = list(ping_history if history is None else history)[-width:]
+    valid = [x for x in samples if x is not None and x > 0]
+
+    if not valid:
+        empty = ["│" + (" " * width) + "│" for _ in range(height)]
+        return "\n".join(["┌" + ("─" * width) + "┐", *empty, "└" + ("─" * width) + "┘\n  waiting for samples..."])
+
+    low = min(valid)
+    high = max(valid)
+    floor = max(0.0, low * 0.85)
+    ceil = high * 1.1 if high > floor else floor + 10.0
+    span = max(1.0, ceil - floor)
+    total_levels = height * 8
+
+    padded = [None] * (width - len(samples)) + samples
+    cols = []
+    for val in padded:
+        if val is None or val <= 0:
+            cols.append(-1)
         else:
-            lines.append(f"│{line}│")
+            norm = max(0.0, min(1.0, (val - floor) / span))
+            cols.append(max(1, int(round(norm * total_levels))))
 
-    result = [f"┌{'─' * width}┐"]
-    result += lines
-    result.append(f"└{'─' * width}┘")
-    result.append(f"  cur: {cur_val:.1f}  min: {min_val:.1f}  max: {max_val:.1f}  [{label}]")
+    lines = ["┌" + ("─" * width) + "┐"]
+    for row in range(height - 1, -1, -1):
+        row_chars = []
+        row_base = row * 8
+        for lvl in cols:
+            if lvl == -1:
+                row_chars.append("×" if row == 0 else " ")
+            elif lvl <= row_base:
+                row_chars.append(" ")
+            elif lvl >= row_base + 8:
+                row_chars.append("█")
+            else:
+                row_chars.append(_BLOCKS[lvl - row_base])
 
-    return "\n".join(result)
+        label = ""
+        if row == height - 1:
+            label = f" {ceil:.1f} ms"
+        elif row == height // 2:
+            label = f" {(floor + ceil) / 2:.1f} ms"
+        elif row == 0:
+            label = f" {floor:.1f} ms"
+
+        lines.append("│" + "".join(row_chars) + "│" + label)
+
+    lines.append("└" + ("─" * width) + "┘")
+    stats = get_ping_stats(samples)
+    lines.append(f"  cur: {stats['cur']} ms   avg: {stats['avg']} ms   min: {stats['min']} ms   max: {stats['max']} ms")
+    return "\n".join(lines)
