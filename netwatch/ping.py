@@ -25,8 +25,8 @@ def _system_ping(host: str, timeout: int = 2) -> float | str:
 
 def get_ping(host: str = "1.1.1.1") -> float | str:
     try:
-        result = ping(host, timeout=2, privileged=False)
-    except (PermissionError, OSError):
+        result = ping(host, timeout=2)
+    except (PermissionError, OSError, TypeError):
         return _system_ping(host, timeout=2)
 
     if result is None or isinstance(result, bool):
