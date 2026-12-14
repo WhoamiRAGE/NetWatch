@@ -49,13 +49,13 @@ def _parse_traceroute(stdout: str) -> list[dict]:
 
 def _parse_tracepath(stdout: str) -> list[dict]:
     hops = []
-    line_re = re.compile(r"^\s*(\d+):?\s+(\S+)\s+(?:([\d.]+)\s*ms|no reply)")
+    line_re = re.compile(r"^\s*(\d+):?\s+(?:no reply|(\S+)\s+([\d.]+)\s*ms)")
     for line in stdout.splitlines():
         m = line_re.match(line)
         if not m:
             continue
         hop_num, addr, rtt = int(m.group(1)), m.group(2), m.group(3)
-        if addr == "no" or not rtt:
+        if not addr or not rtt:
             hops.append({"hop": hop_num, "ip": "*", "hostname": "", "rtt": "* * *"})
         else:
             hops.append({"hop": hop_num, "ip": addr, "hostname": "", "rtt": f"{rtt} ms"})
