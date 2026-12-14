@@ -1,6 +1,6 @@
 import shutil
 import socket
-from time import sleep
+import time
 import psutil
 
 from rich.console import Group
@@ -12,7 +12,6 @@ from rich.text import Text
 
 from netwatch import __version__
 from netwatch.graph import get_ping_stats, ping_history, render_graph, update_ping
-from netwatch.network import get_network_speed
 from netwatch.ping import get_ping
 from netwatch.wifi import get_wifi_info
 
@@ -131,15 +130,30 @@ def _build_analysis_panel(stats: dict) -> Panel:
 
 
 def build_dashboard(host: str = "1.1.1.1", interval: float = 1.0, state: dict | None = None) -> Layout:
+    now = time.monotonic()
     if state is None:
         rx0, tx0 = _read_physical_bytes()
-        state = {"base_rx": rx0, "base_tx": tx0, "peak_dl": 0.0, "peak_ul": 0.0}
+        state = {
+            "base_rx": rx0,
+            "base_tx": tx0,
+            "prev_rx": rx0,
+            "prev_tx": tx0,
+            "prev_ts": now,
+            "peak_dl": 0.0,
+            "peak_ul": 0.0,
+        }
 
-    dl, ul = get_network_speed()
+    cur_rx, cur_tx = _read_physical_bytes()
+    prev_ts = state.get("prev_ts", now)
+    dt = max(0.05, now - prev_ts)
+    dl = max(0.0, (cur_rx - state.get("prev_rx", cur_rx)) / dt) if now > prev_ts else 0.0
+    ul = max(0.0, (cur_tx - state.get("prev_tx", cur_tx)) / dt) if now > prev_ts else 0.0
+    state["prev_rx"] = cur_rx
+    state["prev_tx"] = cur_tx
+    state["prev_ts"] = now
     state["peak_dl"] = max(state["peak_dl"], dl)
     state["peak_ul"] = max(state["peak_ul"], ul)
 
-    cur_rx, cur_tx = _read_physical_bytes()
     ping_val = get_ping(host)
     update_ping(ping_val)
     stats = get_ping_stats(ping_history)
@@ -221,11 +235,23 @@ def build_dashboard(host: str = "1.1.1.1", interval: float = 1.0, state: dict | 
 def run(host: str = "1.1.1.1", interval: float = 1.0) -> None:
     step = max(0.2, float(interval))
     rx0, tx0 = _read_physical_bytes()
-    state = {"base_rx": rx0, "base_tx": tx0, "peak_dl": 0.0, "peak_ul": 0.0}
+    state = {
+        "base_rx": rx0,
+        "base_tx": tx0,
+        "prev_rx": rx0,
+        "prev_tx": tx0,
+        "prev_ts": time.monotonic(),
+        "peak_dl": 0.0,
+        "peak_ul": 0.0,
+    }
     try:
-        with Live(build_dashboard(host, step, state), refresh_per_second=max(1, int(round(1 / step))), screen=True) as live:
+        with Live(build_dashboard(host, step, state), auto_refresh=False, screen=True) as live:
+            live.refresh()
             while True:
-                sleep(step)
-                live.update(build_dashboard(host, step, state))
+                t0 = time.monotonic()
+                live.update(build_dashboard(host, step, state), refresh=True)
+                elapsed = time.monotonic() - t0
+                if elapsed < step:
+                    time.sleep(step - elapsed)
     except KeyboardInterrupt:
         pass
