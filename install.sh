@@ -1,61 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIN_DIR="$HOME/.local/bin"
-VENV_DIR="$REPO_DIR/.venv"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$PROJECT_DIR"
 
-echo "==> NetWatch installer"
-echo "    repo: $REPO_DIR"
+echo "[1/3] Creating virtual environment (.venv)..."
+python3 -m venv .venv
 
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "Error: python3 is not installed." >&2
-    exit 1
-fi
+echo "[2/3] Installing NetWatch and dependencies..."
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/pip install -e .
 
-mkdir -p "$BIN_DIR"
+mkdir -p "$HOME/.local/bin"
+ln -sf "$PROJECT_DIR/.venv/bin/netwatch" "$HOME/.local/bin/netwatch"
 
-if [ ! -d "$VENV_DIR" ]; then
-    echo "==> Creating virtual environment..."
-    python3 -m venv "$VENV_DIR"
-fi
-
-echo "==> Installing NetWatch (editable install)..."
-"$VENV_DIR/bin/pip" install --upgrade pip >/dev/null 2>&1
-"$VENV_DIR/bin/pip" install -e "$REPO_DIR"
-
-echo "==> Installing launcher to $BIN_DIR..."
-cat << LAUNCHER > "$BIN_DIR/netwatch"
-#!/usr/bin/env bash
-exec "$VENV_DIR/bin/netwatch" "\$@"
-LAUNCHER
-chmod +x "$BIN_DIR/netwatch"
-
-add_to_path() {
-    local rcfile="$1"
-    if [ -f "$rcfile" ] && ! grep -q "\.local/bin" "$rcfile"; then
-        echo "export PATH=\"\$HOME/.local/bin:\$PATH\"" >> "$rcfile"
-        echo "    Added to $rcfile"
-    fi
-}
-
-echo "==> Setting up PATH..."
-add_to_path "$HOME/.bashrc"
-add_to_path "$HOME/.zshrc"
-add_to_path "$HOME/.profile"
-
-FISH_CONFIG="$HOME/.config/fish/config.fish"
-if [ -d "$HOME/.config/fish" ]; then
-    mkdir -p "$HOME/.config/fish"
-    touch "$FISH_CONFIG"
-    if ! grep -q "\.local/bin" "$FISH_CONFIG"; then
-        echo "fish_add_path -g \"\$HOME/.local/bin\"" >> "$FISH_CONFIG"
-        echo "    Added to $FISH_CONFIG"
-    fi
-fi
-
-export PATH="$BIN_DIR:$PATH"
-
-echo "==> Verifying installation..."
-"$BIN_DIR/netwatch" --version
-echo "==> Done."
+echo "[3/3] Installation complete!"
+echo "Global command: netwatch (linked to ~/.local/bin/netwatch)"
+echo "Fish venv:      source .venv/bin/activate.fish"
+echo "Bash/Zsh venv:  source .venv/bin/activate"
