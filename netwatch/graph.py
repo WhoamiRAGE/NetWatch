@@ -163,7 +163,7 @@ def render_graph(history=None, width: int = 52, height: int = 7, interval: float
                 out.append(_BLOCKS[lvl - row_base], style=_bar_style(val, good_ms, warning_ms))
         out.append("│", style="bright_black")
         if row == avg_row and row not in (0, height - 1):
-            out.append(f" avg {avg_val:.1f}" + NL, style="cyan")
+            out.append(f" avg {avg_val:.1f} ms" + NL, style="cyan")
         elif row == 0:
             out.append(f" {floor:.1f} ms" + NL, style="dim")
         else:

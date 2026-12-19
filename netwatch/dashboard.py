@@ -117,7 +117,7 @@ def _build_analysis_panel(stats: dict, good_ms: float = 25.0, warning_ms: float 
 
 def _build_targets_panel(snapshots: dict[str, dict], primary_host: str, good_ms: float, warning_ms: float) -> Panel:
     table = Table(show_header=True, header_style="bold cyan", box=None, expand=True, padding=(0, 1))
-    for name, just in (("Host", "left"), ("Cur", "right"), ("Avg", "right"), ("P95", "right"), ("Loss", "right"), ("MOS", "right"), ("Trend", "left"), ("Status", "right")):
+    for name, just in (("Host", "left"), ("Cur", "right"), ("Avg", "right"), ("P95", "right"), ("Loss", "right"), ("MOS", "right"), ("Trend", "center"), ("Status", "right")):
         table.add_column(name, justify=just, no_wrap=True)
     for h, snap in snapshots.items():
         hist = snap.get("history", [])
@@ -208,7 +208,7 @@ def build_dashboard(host: str = "1.1.1.1", interval: float = 1.0, state: dict | 
     header_text = Text.from_markup(f"[bold white]NetWatch[/bold white] [dim]v{__version__}[/dim]   [dim]{t_lbl}   [dim]Interval:[/dim] [white]{interval:.1f}s[/white]   [dim]Samples:[/dim] [white]{sent}[/white]   {status_badge}")
     net_table = Table(show_header=False, box=None, expand=True, padding=(0, 1))
     net_table.add_column("Key", style="dim", width=14, no_wrap=True); net_table.add_column("Val", style="bold")
-    ping_str = f"[bold green]{ping_val} ms[/bold green]" if is_online else "[bold red]Timeout[/bold red]"
+    ping_c = _ms_color(None if not is_online else float(ping_val), good_ms, warning_ms); ping_str = f"[{ping_c}]{ping_val} ms[/{ping_c}]" if is_online else "[bold red]Timeout[/bold red]"
     loss_color = "green" if loss == 0 else ("yellow" if loss < 5 else "red")
     net_table.add_row("Ping", ping_str); net_table.add_row("Jitter", f"[cyan]{jitter} ms[/cyan]")
     net_table.add_row("Packet Loss", f"[{loss_color}]{loss}% ({lost}/{sent})[/{loss_color}]")
