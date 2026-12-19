@@ -1,5 +1,8 @@
 # NetWatch
 
+<img width="1344" height="756" alt="image" src="https://github.com/user-attachments/assets/72666371-d2f7-4528-93eb-a9abf8ec860b" />
+
+
 [![CI](https://github.com/WhoamiRAGE/NetWatch/actions/workflows/ci.yml/badge.svg)](https://github.com/WhoamiRAGE/NetWatch/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/WhoamiRAGE/NetWatch)](https://github.com/WhoamiRAGE/NetWatch/releases)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
