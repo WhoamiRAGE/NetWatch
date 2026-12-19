@@ -11,6 +11,7 @@ from rich.table import Table
 
 from netwatch import __version__
 from netwatch.bandwidth import format_bytes, format_speed, get_interfaces, measure_bandwidth
+from netwatch.config import NetWatchConfig, get_config_path, init_config, load_config
 from netwatch.dashboard import run
 from netwatch.device import detect_device
 from netwatch.network import get_network_speed
@@ -243,6 +244,22 @@ def cmd_snmp(console: Console, host: str, community: str = "public", port: int =
         console.print("\n[yellow]No interface data available.[/yellow]")
 
 
+def _parse_hosts(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    items = [part.strip() for chunk in raw.split(",") for part in chunk.split()]
+    return list(dict.fromkeys([i for i in items if i]))
+
+def cmd_init_config(console: Console, path: str | None = None, force: bool = False, as_json: bool = False) -> None:
+    cfg_path, created = init_config(path, force=force)
+    if as_json:
+        _emit_json({"path": str(cfg_path), "created": created})
+        return
+    if created:
+        console.print(f"[green]Created default config: {cfg_path}[/green]")
+    else:
+        console.print(f"[yellow]Config already exists: {cfg_path} (use --force to overwrite)[/yellow]")
+
 def cmd_snapshot_json(host: str) -> None:
     dl, ul = get_network_speed()
     ping_val = get_ping(host)
@@ -262,6 +279,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="1.1.1.1", help="Target host for live ping monitor (default: 1.1.1.1)")
     parser.add_argument("-i", "--interval", type=float, default=1.0, help="Refresh interval in seconds (default: 1.0)")
     parser.add_argument("--json", dest="json_global", action="store_true", help="Output result as JSON")
+    parser.add_argument("--hosts", default=None, help="Comma-separated target hosts for parallel monitoring")
+    parser.add_argument("--config", default=None, help="Path to TOML configuration file")
+    parser.add_argument("--init-config", action="store_true", help="Create default config.toml and exit")
+    parser.add_argument("--force", action="store_true", help="Overwrite existing config.toml with --init-config")
+    parser.add_argument("--export", default=None, help="Export session telemetry to .json or .csv on exit")
+    parser.add_argument("--bell", action="store_true", help="Ring terminal bell when an alert fires")
 
     sub = parser.add_subparsers(dest="command")
 
@@ -294,9 +317,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     console = Console()
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(raw_argv)
     as_json = bool(getattr(args, "json_global", False) or getattr(args, "json_sub", False))
-
+    if args.init_config:
+        cmd_init_config(console, path=args.config, force=args.force, as_json=as_json)
+        return
     if args.command == "scan":
         cmd_scan(console, network=args.network, as_json=as_json)
     elif args.command == "wifi":
@@ -307,14 +333,43 @@ def main(argv: list[str] | None = None) -> None:
         cmd_bw(console, iface=args.interface, interval=args.interval, as_json=as_json)
     elif args.command == "snmp":
         cmd_snmp(console, host=args.host, community=args.community, port=args.port, as_json=as_json)
-    elif as_json:
-        cmd_snapshot_json(host=args.host)
     else:
+        host_explicit = any(a == "--host" or a.startswith("--host=") for a in raw_argv)
+        interval_explicit = any(a in ("-i", "--interval") or a.startswith("--interval=") for a in raw_argv)
+        cfg_path = get_config_path(args.config)
+        cfg_loaded = args.config is not None or cfg_path.exists()
         try:
-            run(host=args.host, interval=args.interval)
+            cfg = load_config(args.config) if cfg_loaded else NetWatchConfig()
+        except ValueError as e:
+            if as_json:
+                _emit_json({"error": str(e)})
+            else:
+                console.print(f"[red]Config error: {e}[/red]")
+            return
+        interval = args.interval if interval_explicit else (cfg.interval if cfg_loaded else args.interval)
+        if args.hosts:
+            hosts = _parse_hosts(args.hosts)
+            if not hosts:
+                console.print("[red]--hosts must contain at least one valid host[/red]")
+                return
+        elif host_explicit:
+            hosts = [args.host]
+        elif cfg_loaded:
+            hosts = list(cfg.default_hosts)
+        else:
+            hosts = [args.host]
+        primary_host = hosts[0]
+        if as_json:
+            cmd_snapshot_json(host=primary_host)
+            return
+        use_v13 = bool(cfg_loaded or args.hosts or args.export or args.bell or args.config)
+        try:
+            if not use_v13:
+                run(host=primary_host, interval=interval)
+            else:
+                run(host=primary_host, interval=interval, hosts=hosts, config=cfg, export_path=args.export, bell=(True if args.bell else None))
         except Exception as e:
             console.print(f"[red]Dashboard error: {e}[/red]")
-
 
 if __name__ == "__main__":
     main()
