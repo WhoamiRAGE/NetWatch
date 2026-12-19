@@ -6,7 +6,7 @@ import tomllib
 
 DEFAULT_HOSTS = ["1.1.1.1", "8.8.8.8"]
 DEFAULT_CONFIG_TOML = "\n".join([
-    "# NetWatch v1.3.0 configuration",
+    "# NetWatch configuration",
     "[monitoring]",
     "default_hosts = [\"1.1.1.1\", \"8.8.8.8\"]",
     "interval = 1.0",
