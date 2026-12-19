@@ -20,7 +20,7 @@
 
 ### Automatic Setup (Bash, Zsh & Fish)
 ```bash
-git clone [https://github.com/WhoamiRAGE/NetWatch.git](https://github.com/WhoamiRAGE/NetWatch.git)
+git clone https://github.com/WhoamiRAGE/NetWatch.git
 cd NetWatch
 ./install.sh
 ```
