@@ -1,29 +1,43 @@
 # NetWatch
 
-Minimalist multi-protocol network monitoring and NOC troubleshooting CLI/TUI (`v1.4.0`).
+<img width="1344" height="756" alt="image" src="https://github.com/user-attachments/assets/72666371-d2f7-4528-93eb-a9abf8ec860b" />
 
-## Features
 
-- **Multi-protocol probes:** ICMP, TCP port checks (`tcp://host:port`), DNS resolution (`dns://host`), and HTTP/HTTPS endpoints (`http://`, `https://`) with per-probe timeouts.
-- **Interactive TUI:** Live latency graph, per-target statistics (`avg`, `min`, `max`, `p95`, `jitter`, `loss_pct`, `mos`, `grade`), host selector, and pause/reset controls.
-- **Gateway discovery & Route Trace:** Automatic default gateway detection (`--with-gateway`) and non-blocking background hop tracing inside the TUI (`t`).
-- **Debounced alerts:** Stateful `AlertDebouncer` with breach debounce, hysteresis band, cooldown handling, and `RESOLVED` recovery events.
-- **JSONL streaming & replay:** Real-time JSONL output (`--stream`, `--stream-file`) and offline replay (`--replay`) in interactive TUI or JSON summary mode.
-- **Session export:** Save telemetry to `.json` or `.csv` including probe metadata (`kind`, `status_code`, `detail`, `error`) and interface throughput (`rx_bps`, `tx_bps`).
+[![CI](https://github.com/WhoamiRAGE/NetWatch/actions/workflows/ci.yml/badge.svg)](https://github.com/WhoamiRAGE/NetWatch/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/WhoamiRAGE/NetWatch)](https://github.com/WhoamiRAGE/NetWatch/releases)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![Platform](https://img.shields.io/badge/platform-Linux-lightgrey)
+
+**NetWatch** is a terminal-based network diagnostics and real-time telemetry CLI/TUI for Linux (`v1.4.0`). It combines a multi-panel Rich dashboard with multi-protocol probes, gateway discovery, interactive route tracing, debounced alerts, JSONL streaming/replay, TOML configuration, session export, and scriptable subcommands.
+
+## Key Features
+
+- **Multi-Panel Interactive TUI:** Real-time latency, jitter, packet loss, non-blocking RX/TX throughput, interface/wireless link metrics, color-coded sub-block latency graph, ITU-T MOS score, P50/P95/P99 percentiles, distribution bars, and keyboard controls.
+- **Multi-Protocol Probes:** ICMP, TCP port checks (`tcp://host:port`), DNS resolution (`dns://host`), and HTTP/HTTPS endpoints (`http://`, `https://`) with per-probe timeouts (`--timeout`).
+- **Parallel Multi-Host Monitoring (`--hosts`):** Monitor multiple targets concurrently via `ThreadPoolExecutor` with a comparative table, sparklines, and status badges.
+- **Gateway Discovery & Route Trace:** Automatic default gateway detection (`--with-gateway`) and non-blocking background hop tracing inside the TUI (`t`).
+- **TOML Configuration (`--config`, `--init-config`):** Zero-dependency `tomllib` config at `~/.config/netwatch/config.toml` for default hosts, interval, dynamic latency thresholds, and alert rules.
+- **Debounced Alerts & Event Ticker (`--bell`):** Stateful `AlertDebouncer` with breach debounce, hysteresis band, cooldown handling, `RESOLVED` recovery events, ring buffer, and optional terminal bell.
+- **JSONL Streaming & Replay (`--stream`, `--stream-file`, `--replay`):** Real-time JSONL output and offline session replay in interactive TUI or JSON summary mode.
+- **Session Export & Summary (`--export`):** Save session telemetry to `.json` or `.csv` with probe metadata (`kind`, `status_code`, `detail`, `error`) and interface throughput (`rx_bps`, `tx_bps`), plus a summary table on exit.
+- **Diagnostics (`scan`, `wifi`, `trace`, `bw`, `snmp`):** Active LAN host discovery, MAC vendor lookup via `manuf`, device detection, wireless stats, route tracing, live bandwidth, and SNMPv2c queries.
+- **Automation Ready (`--json`):** Structured JSON output across subcommands.
 
 ## Installation
 
+### Automatic Setup (Bash, Zsh & Fish)
 ```bash
 git clone https://github.com/WhoamiRAGE/NetWatch.git
 cd NetWatch
-python3 -m venv .venv
-.venv/bin/pip install -e .
+./install.sh
 ```
+Creates `.venv`, installs dependencies, and links `netwatch` to `~/.local/bin/netwatch`.
 
-Optional global shortcut:
-
+### Manual Setup
 ```bash
-ln -sf "$PWD/.venv/bin/netwatch" ~/.local/bin/netwatch
+python3 -m venv .venv
+# Bash / Zsh: source .venv/bin/activate && pip install -e .
+# Fish shell: source .venv/bin/activate.fish && pip install -e .
 ```
 
 ## Probe Targets
@@ -34,28 +48,6 @@ ln -sf "$PWD/.venv/bin/netwatch" ~/.local/bin/netwatch
 | TCP | `tcp://host:port` | `tcp://example.com:443` |
 | DNS | `dns://host` | `dns://example.com` |
 | HTTP / HTTPS | `http://...` or `https://...` | `https://example.com` |
-
-## Usage
-
-```bash
-# Default live TUI
-netwatch
-
-# Multi-target monitoring with auto-discovered gateway and JSON export
-netwatch --with-gateway --hosts 1.1.1.1,tcp://example.com:443,dns://example.com,https://example.com --export session.json
-
-# One-shot JSON snapshot
-netwatch --host tcp://1.1.1.1:53 --timeout 1.5 --json
-
-# Stream JSONL telemetry to stdout and file
-netwatch --with-gateway --stream --count 10 --interval 0.5 --timeout 3.0 --stream-file session.jsonl --hosts 1.1.1.1,tcp://example.com:443,dns://example.com,https://example.com
-
-# Replay a recorded JSONL session (TUI or JSON summary)
-netwatch --replay session.jsonl
-netwatch --replay session.jsonl --json
-```
-
-Run `netwatch --help` to see all available CLI flags.
 
 ## Interactive Controls
 
@@ -68,9 +60,28 @@ Run `netwatch --help` to see all available CLI flags.
 | `e` | Export the current session immediately |
 | `q` | Quit and print the Session Summary table |
 
+## Usage
+
+### Monitoring & Replay
+- Live TUI (single host): `netwatch --host 1.1.1.1 --interval 0.5`
+- Multi-host parallel monitor: `netwatch --hosts 192.168.1.1,1.1.1.1,8.8.8.8`
+- Multi-protocol with gateway discovery: `netwatch --with-gateway --hosts 1.1.1.1,tcp://example.com:443,dns://example.com,https://example.com`
+- One-shot JSON snapshot: `netwatch --host tcp://1.1.1.1:53 --timeout 1.5 --json`
+- JSONL stream to stdout & file: `netwatch --with-gateway --stream --count 10 --interval 0.5 --timeout 3.0 --stream-file session.jsonl --hosts 1.1.1.1,tcp://example.com:443,dns://example.com,https://example.com`
+- Replay recorded session (TUI / JSON): `netwatch --replay session.jsonl` | `netwatch --replay session.jsonl --json`
+- Create default config: `netwatch --init-config` (add `--force` to overwrite)
+- Custom config & export: `netwatch --config ~/.config/netwatch/config.toml --export session.json --bell`
+
+### Diagnostics Subcommands
+- Subnet scan (JSON): `netwatch scan --json`
+- Wi-Fi info: `netwatch wifi --json`
+- Route trace: `netwatch trace cloudflare.com`
+- Live bandwidth: `netwatch bw`
+- SNMP query: `netwatch snmp 192.168.1.1 public`
+
 ## Configuration
 
-Alert thresholds and debounce behavior live under the `[alerts]` section in TOML:
+Alert thresholds and debounce settings live under `[alerts]` in `~/.config/netwatch/config.toml`:
 
 ```toml
 [alerts]
@@ -89,12 +100,6 @@ hysteresis_pct = 10.0
 - **JSONL stream (`--stream` / `--stream-file`):** `ts`, `seq`, `host`, `kind`, `ok`, `latency_ms`, `status_code`, `detail`, `error`, `sent`, `lost`, `loss_pct`, `jitter_ms`, `mos`
 - **CSV export (`--export *.csv`):** `timestamp`, `iso_time`, `host`, `kind`, `rtt_ms`, `avg_ms`, `p95_ms`, `jitter_ms`, `loss_pct`, `mos`, `grade`, `status_code`, `detail`, `error`, `rx_bps`, `tx_bps`
 
-## Testing & Layout
+## Testing & CI
 
-```bash
-.venv/bin/pytest -q
-```
-
-96 unit tests cover probes, keyboard handling, gateway/stream/replay, debounce/hysteresis state transitions, exporter fields, and CLI/dashboard behavior across `netwatch/`:
-
-`cli.py`, `config.py`, `dashboard.py`, `debounce.py`, `exporter.py`, `gateway.py`, `keys.py`, `ping.py`, `probes.py`, `sampler.py`, `stream.py`
+Run `.venv/bin/pytest -v` to execute the test suite (96 tests). GitHub Actions verifies Python 3.11-3.13 on push/PR and publishes wheel/sdist releases on `v*` tags.
