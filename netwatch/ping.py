@@ -1,3 +1,4 @@
+import math
 import re
 import subprocess
 from ping3 import ping
@@ -23,11 +24,12 @@ def _system_ping(host: str, timeout: int = 2) -> float | str:
     return "Timeout"
 
 
-def get_ping(host: str = "1.1.1.1") -> float | str:
+def get_ping(host: str = "1.1.1.1", timeout: float = 2.0) -> float | str:
+    eff_timeout = max(0.1, float(timeout))
     try:
-        result = ping(host, timeout=2)
+        result = ping(host, timeout=eff_timeout)
     except (PermissionError, OSError, TypeError):
-        return _system_ping(host, timeout=2)
+        return _system_ping(host, timeout=max(1, math.ceil(eff_timeout)))
 
     if result is None or isinstance(result, bool):
         return "Timeout"

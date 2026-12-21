@@ -4,6 +4,7 @@ from importlib.metadata import PackageNotFoundError, version
 import json
 import os
 import sys
+import time
 
 from rich.console import Console
 from rich.live import Live
@@ -16,6 +17,10 @@ from netwatch.dashboard import run
 from netwatch.device import detect_device
 from netwatch.network import get_network_speed
 from netwatch.ping import get_ping
+from netwatch.probes import parse_target, run_probe
+from netwatch.gateway import get_default_gateway
+from netwatch.sampler import MultiHostSampler
+from netwatch.stream import StreamWriter, group_replay_ticks, load_replay
 from netwatch.ports import scan_ports
 from netwatch.scan import get_mac, resolve_host, scan_network
 from netwatch.vendor import get_vendor
@@ -260,17 +265,55 @@ def cmd_init_config(console: Console, path: str | None = None, force: bool = Fal
     else:
         console.print(f"[yellow]Config already exists: {cfg_path} (use --force to overwrite)[/yellow]")
 
-def cmd_snapshot_json(host: str) -> None:
+def cmd_snapshot_json(host: str, timeout: float = 2.0) -> None:
     dl, ul = get_network_speed()
-    ping_val = get_ping(host)
+    result = run_probe(host, timeout=timeout, ping_fn=get_ping)
+    status = "online" if result.ok else ("timeout" if result.error == "Timeout" or result.kind == "icmp" else "error")
     _emit_json({
-        "host": host,
-        "ping_ms": None if ping_val == "Timeout" else ping_val,
-        "status": "timeout" if ping_val == "Timeout" else "online",
+        "host": result.target,
+        "kind": result.kind,
+        "ping_ms": result.latency_ms if result.ok else None,
+        "status": status,
+        "status_code": result.status_code,
+        "detail": result.detail,
+        "error": result.error,
         "download_bps": round(dl, 2),
         "upload_bps": round(ul, 2),
         "wifi": get_wifi_info(),
     })
+
+
+def cmd_stream(
+    hosts: list[str],
+    interval: float = 1.0,
+    timeout: float = 2.0,
+    count: int | None = None,
+    stream_path: str | None = None,
+) -> None:
+    step = max(0.05, float(interval))
+    sampler = MultiHostSampler(hosts, ping_fn=get_ping, timeout=timeout)
+    stdout_writer = StreamWriter(stream=sys.stdout)
+    file_writer = StreamWriter(path=stream_path) if stream_path else None
+    seq = 0
+    try:
+        while True:
+            t0 = time.monotonic()
+            seq += 1
+            snaps = sampler.sample_once()
+            stdout_writer.write_snapshots(snaps, seq=seq)
+            if file_writer is not None:
+                file_writer.write_snapshots(snaps, seq=seq)
+            if count is not None and seq >= count:
+                break
+            elapsed = time.monotonic() - t0
+            if elapsed < step:
+                time.sleep(step - elapsed)
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass
+    finally:
+        sampler.close()
+        if file_writer is not None:
+            file_writer.close()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -278,6 +321,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--version", action="version", version=f"NetWatch {_get_version()}")
     parser.add_argument("--host", default="1.1.1.1", help="Target host for live ping monitor (default: 1.1.1.1)")
     parser.add_argument("-i", "--interval", type=float, default=1.0, help="Refresh interval in seconds (default: 1.0)")
+    parser.add_argument("--timeout", type=float, default=None, help="Per-probe timeout in seconds (default: 2.0)")
     parser.add_argument("--json", dest="json_global", action="store_true", help="Output result as JSON")
     parser.add_argument("--hosts", default=None, help="Comma-separated target hosts for parallel monitoring")
     parser.add_argument("--config", default=None, help="Path to TOML configuration file")
@@ -285,6 +329,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--force", action="store_true", help="Overwrite existing config.toml with --init-config")
     parser.add_argument("--export", default=None, help="Export session telemetry to .json or .csv on exit")
     parser.add_argument("--bell", action="store_true", help="Ring terminal bell when an alert fires")
+    parser.add_argument("--with-gateway", action="store_true", help="Auto-detect and monitor default gateway alongside targets")
+    parser.add_argument("--stream", action="store_true", help="Stream live probe telemetry as JSONL to stdout")
+    parser.add_argument("--stream-file", default=None, help="Append live probe telemetry as JSONL to a file")
+    parser.add_argument("--replay", default=None, help="Replay a recorded JSONL stream file in the dashboard")
+    parser.add_argument("--count", type=int, default=None, help="Stop --stream after N sampling ticks")
 
     sub = parser.add_subparsers(dest="command")
 
@@ -347,6 +396,14 @@ def main(argv: list[str] | None = None) -> None:
                 console.print(f"[red]Config error: {e}[/red]")
             return
         interval = args.interval if interval_explicit else (cfg.interval if cfg_loaded else args.interval)
+        timeout = args.timeout if args.timeout is not None else (cfg.timeout if cfg_loaded else 2.0)
+        if timeout <= 0:
+            if as_json:
+                _emit_json({"error": "timeout must be > 0"})
+            else:
+                console.print("[red]--timeout must be > 0[/red]")
+            return
+        cfg.timeout = timeout
         if args.hosts:
             hosts = _parse_hosts(args.hosts)
             if not hosts:
@@ -358,16 +415,98 @@ def main(argv: list[str] | None = None) -> None:
             hosts = list(cfg.default_hosts)
         else:
             hosts = [args.host]
-        primary_host = hosts[0]
-        if as_json:
-            cmd_snapshot_json(host=primary_host)
+        try:
+            parsed_targets = [parse_target(h) for h in hosts]
+        except ValueError as e:
+            if as_json:
+                _emit_json({"error": str(e)})
+            else:
+                console.print(f"[red]Invalid target: {e}[/red]")
             return
-        use_v13 = bool(cfg_loaded or args.hosts or args.export or args.bell or args.config)
+        hosts = list(dict.fromkeys(t.label for t in parsed_targets))
+        primary_host = hosts[0]
+        if args.count is not None and args.count <= 0:
+            if as_json:
+                _emit_json({"error": "count must be > 0"})
+            else:
+                console.print("[red]--count must be > 0[/red]")
+            return
+        if args.with_gateway and not args.replay:
+            gw_ip, _gw_iface = get_default_gateway()
+            if gw_ip:
+                if gw_ip not in hosts:
+                    hosts.append(gw_ip)
+            elif not as_json and not args.stream:
+                console.print("[yellow]Warning: default gateway could not be detected[/yellow]")
+        if args.replay:
+            try:
+                records = load_replay(args.replay)
+            except (OSError, ValueError) as e:
+                if as_json:
+                    _emit_json({"error": str(e)})
+                else:
+                    console.print(f"[red]Replay error: {e}[/red]")
+                return
+            if as_json:
+                ticks = group_replay_ticks(records)
+                _emit_json({
+                    "path": args.replay,
+                    "records": len(records),
+                    "ticks": len(ticks),
+                    "hosts": list(dict.fromkeys(r.host for r in records)),
+                })
+                return
+            try:
+                run(
+                    host=primary_host,
+                    interval=interval,
+                    hosts=hosts,
+                    config=cfg,
+                    export_path=args.export,
+                    bell=(True if args.bell else None),
+                    replay_path=args.replay,
+                )
+            except Exception as e:
+                console.print(f"[red]Replay error: {e}[/red]")
+            return
+        if args.stream:
+            cmd_stream(
+                hosts=hosts,
+                interval=interval,
+                timeout=timeout,
+                count=args.count,
+                stream_path=args.stream_file,
+            )
+            return
+        if as_json:
+            cmd_snapshot_json(host=parsed_targets[0].raw, timeout=timeout)
+            return
+        has_probe_scheme = any(t.kind != "icmp" for t in parsed_targets)
+        use_v13 = bool(
+            cfg_loaded
+            or args.hosts
+            or args.export
+            or args.bell
+            or args.config
+            or args.timeout is not None
+            or args.with_gateway
+            or args.stream_file
+            or has_probe_scheme
+        )
         try:
             if not use_v13:
                 run(host=primary_host, interval=interval)
             else:
-                run(host=primary_host, interval=interval, hosts=hosts, config=cfg, export_path=args.export, bell=(True if args.bell else None))
+                run(
+                    host=primary_host,
+                    interval=interval,
+                    hosts=hosts,
+                    config=cfg,
+                    export_path=args.export,
+                    bell=(True if args.bell else None),
+                    with_gateway=args.with_gateway,
+                    stream_path=args.stream_file,
+                )
         except Exception as e:
             console.print(f"[red]Dashboard error: {e}[/red]")
 

@@ -5,9 +5,11 @@ from pathlib import Path
 import time
 
 CSV_FIELDS = (
-    "timestamp", "iso_time", "host", "rtt_ms", "avg_ms", "p95_ms",
-    "jitter_ms", "loss_pct", "mos", "grade", "rx_bps", "tx_bps",
+    "timestamp", "iso_time", "host", "kind", "rtt_ms", "avg_ms", "p95_ms",
+    "jitter_ms", "loss_pct", "mos", "grade", "status_code", "detail", "error",
+    "rx_bps", "tx_bps",
 )
+
 
 class SessionExporter:
     def __init__(self, export_path: str | Path | None = None, started_at: float | None = None) -> None:
@@ -32,6 +34,7 @@ class SessionExporter:
                 "timestamp": round(row_ts, 3),
                 "iso_time": iso,
                 "host": host,
+                "kind": snap.get("kind", "icmp"),
                 "rtt_ms": snap.get("last"),
                 "avg_ms": stats.get("avg"),
                 "p95_ms": stats.get("p95"),
@@ -39,6 +42,9 @@ class SessionExporter:
                 "loss_pct": stats.get("loss_pct"),
                 "mos": stats.get("mos"),
                 "grade": stats.get("grade"),
+                "status_code": snap.get("status_code"),
+                "detail": snap.get("detail", ""),
+                "error": snap.get("error"),
                 "rx_bps": round(rx, 2),
                 "tx_bps": round(tx, 2),
             })
@@ -56,6 +62,7 @@ class SessionExporter:
             loss_pct = round((lost / sent) * 100.0, 1) if sent > 0 else 0.0
             hosts_out.append({
                 "host": host,
+                "kind": snap.get("kind", "icmp"),
                 "sent": sent,
                 "received": received,
                 "lost": lost,
